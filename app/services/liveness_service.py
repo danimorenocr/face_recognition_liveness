@@ -86,10 +86,11 @@ class BlinkDetector:
         self.eye_closed = False
 
     def update(self, ear):
-        if ear < 0.20:
+        # Umbral MUY flexible: 0.25 para cerrado, 0.28 para abierto
+        if ear < 0.25:
             self.eye_closed = True
 
-        if ear > 0.23 and self.eye_closed:
+        if ear > 0.28 and self.eye_closed:
             self.blinked = True
 
         return self.blinked

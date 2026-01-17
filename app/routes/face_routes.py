@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, File
+from fastapi import APIRouter, UploadFile, File, HTTPException
 from typing import List
 import cv2
 import numpy as np
@@ -10,6 +10,31 @@ from app.services.temporal_service import temporal_variation
 
 router = APIRouter()
 face_service = FaceMeshService()
+
+
+@router.post("/detect")
+async def detect_face(file: UploadFile = File(...)):
+    """
+    Detecta landmarks faciales en una sola imagen.
+    Útil para visualización en tiempo real.
+    """
+    contents = await file.read()
+    np_img = np.frombuffer(contents, np.uint8)
+    image = cv2.imdecode(np_img, cv2.IMREAD_COLOR)
+    
+    landmarks = face_service.get_landmarks(image)
+    
+    if landmarks is None:
+        raise HTTPException(status_code=400, detail="No se detectó rostro")
+    
+    # Retornar TODOS los landmarks (468 puntos) para visualización completa
+    ear = calculate_ear(landmarks)
+    
+    return {
+        "landmarks": landmarks,  # Todos los 468 puntos
+        "ear": round(ear, 3),
+        "total_landmarks": len(landmarks)
+    }
 
 
 @router.post("/validate-liveness")
@@ -84,8 +109,9 @@ async def validate_liveness(frames: List[UploadFile] = File(...)):
     blinked = blink_detector.blinked
     head_moved = head_movement_detector.moved
     avg_depth = sum(depth_scores) / len(depth_scores)
-    depth_ok = avg_depth > 0.01
-    temporal_ok = all(temporal_checks)
+    depth_ok = avg_depth > 0.005  # Consistente con auth_routes: 0.005
+    # Temporal: al menos 50% de checks deben pasar
+    temporal_ok = len(temporal_checks) > 0 and sum(temporal_checks) >= len(temporal_checks) * 0.5
     
     # Decisión final
     is_live = (

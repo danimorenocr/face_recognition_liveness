@@ -12,7 +12,8 @@ class HeadMovementDetector:
             dx = abs(current[0] - self.last_position[0])
             dy = abs(current[1] - self.last_position[1])
 
-            if dx > 0.002 or dy > 0.002:
+            # Umbral reducido para mayor sensibilidad: 0.0015
+            if dx > 0.0015 or dy > 0.0015:
                 self.moved = True
 
         self.last_position = current

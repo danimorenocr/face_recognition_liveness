@@ -47,10 +47,17 @@
             overflow: hidden;
         }
 
-        video {
+        video, canvas {
             width: 100%;
             height: auto;
             display: block;
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
         }
 
         .overlay {
@@ -239,18 +246,23 @@
             <ul>
                 <li>Haz clic en "Iniciar Cámara" para comenzar</li>
                 <li>Centra tu rostro en el óvalo</li>
-                <li>Haz clic en "Validar Liveness"</li>
-                <li>Durante la captura: <strong>parpadea y mueve ligeramente la cabeza</strong></li>
+                <li><strong>Registro:</strong> Crea tu identidad biométrica (primera vez)</li>
+                <li><strong>Login:</strong> Autentica con tu rostro registrado</li>
+                <li>Durante la captura (2.5 segundos): <strong>parpadea 1-2 veces de forma CLARA y mueve ligeramente la cabeza</strong></li>
+                <li>⚠️ <strong>IMPORTANTE:</strong> El parpadeo debe ser COMPLETO (cierra bien los ojos)</li>
             </ul>
         </div>
 
         <div class="video-container">
             <video id="video" autoplay playsinline></video>
+            <canvas id="canvas"></canvas>
             <div class="overlay"></div>
         </div>
 
         <div class="controls">
             <button id="startBtn">📹 Iniciar Cámara</button>
+            <button id="registerBtn" disabled>📝 Registrar Usuario</button>
+            <button id="loginBtn" disabled>🔐 Login Facial</button>
             <button id="captureBtn" disabled>✨ Validar Liveness</button>
         </div>
 
@@ -266,14 +278,19 @@
 
     <script>
         const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
         const startBtn = document.getElementById('startBtn');
+        const registerBtn = document.getElementById('registerBtn');
+        const loginBtn = document.getElementById('loginBtn');
         const captureBtn = document.getElementById('captureBtn');
         const status = document.getElementById('status');
         const results = document.getElementById('results');
         const resultsContent = document.getElementById('resultsContent');
 
-        const API_URL = 'http://localhost:8000/face/validate-liveness';
+        const API_BASE = 'http://localhost:8000';
         let stream = null;
+        let trackingInterval = null;
 
         // Iniciar cámara
         startBtn.addEventListener('click', async () => {
@@ -286,17 +303,103 @@
                 });
                 video.srcObject = stream;
                 
-                startBtn.textContent = '✅ Cámara Activa';
-                startBtn.disabled = true;
+                // Configurar canvas del mismo tamaño que el video
+                video.addEventListener('loadedmetadata', () => {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    
+                    // Iniciar tracking de landmarks
+                    startLandmarkTracking();
+                });
+                
+                registerBtn.disabled = false;
+                loginBtn.disabled = false;
                 captureBtn.disabled = false;
                 
-                updateStatus('Listo para validar. Haz clic en "Validar Liveness"', 'info');
+                updateStatus('Listo. Elige una opción: Registrar, Login o solo Validar Liveness', 'info');
             } catch (error) {
                 updateStatus('Error al acceder a la cámara: ' + error.message, 'error');
             }
         });
 
-        // Capturar y validar
+        // Registrar usuario
+        registerBtn.addEventListener('click', async () => {
+            registerBtn.disabled = true;
+            loginBtn.disabled = true;
+            captureBtn.disabled = true;
+            results.classList.remove('show');
+            
+            updateStatus('<span class="spinner"></span>Capturando frames para registro... Parpadea y mueve la cabeza', 'processing');
+
+            try {
+                const frames = await captureFrames(5, 500);
+                
+                updateStatus('<span class="spinner"></span>Registrando identidad biométrica...', 'processing');
+                
+                // Generar UUID para el usuario
+                const userId = generateUUID();
+                
+                const result = await registerUser(userId, frames);
+                
+                displayRegisterResults(result);
+                
+                if (result.status === 'registered') {
+                    updateStatus(`✅ ¡Registro exitoso! User ID: ${result.user_id}`, 'success');
+                } else {
+                    updateStatus('❌ Error en el registro', 'error');
+                }
+            } catch (error) {
+                // Mostrar detalles del error de liveness
+                if (error.message.includes('Liveness')) {
+                    updateStatus('❌ Validación de liveness falló: ' + error.message, 'error');
+                } else {
+                    updateStatus('Error: ' + error.message, 'error');
+                }
+            } finally {
+                registerBtn.disabled = false;
+                loginBtn.disabled = false;
+                captureBtn.disabled = false;
+            }
+        });
+
+        // Login usuario
+        loginBtn.addEventListener('click', async () => {
+            registerBtn.disabled = true;
+            loginBtn.disabled = true;
+            captureBtn.disabled = true;
+            results.classList.remove('show');
+            
+            updateStatus('<span class="spinner"></span>Capturando frames para login... Parpadea y mueve la cabeza', 'processing');
+
+            try {
+                const frames = await captureFrames(5, 500);
+                
+                updateStatus('<span class="spinner"></span>Autenticando...', 'processing');
+                
+                const result = await loginUser(frames);
+                
+                displayLoginResults(result);
+                
+                if (result.authenticated) {
+                    updateStatus(`✅ ¡Login exitoso! Bienvenido usuario ${result.user_id}`, 'success');
+                } else {
+                    updateStatus('❌ No se reconoció tu rostro', 'error');
+                }
+            } catch (error) {
+                // Mostrar detalles del error de liveness
+                if (error.message.includes('Liveness')) {
+                    updateStatus('❌ Validación de liveness falló: ' + error.message, 'error');
+                } else {
+                    updateStatus('Error: ' + error.message, 'error');
+                }
+            } finally {
+                registerBtn.disabled = false;
+                loginBtn.disabled = false;
+                captureBtn.disabled = false;
+            }
+        });
+
+        // Capturar y validar liveness (solo validación)
         captureBtn.addEventListener('click', async () => {
             captureBtn.disabled = true;
             results.classList.remove('show');
@@ -304,7 +407,7 @@
             updateStatus('<span class="spinner"></span>Capturando frames... Parpadea y mueve la cabeza', 'processing');
 
             try {
-                const frames = await captureFrames(5, 400); // 5 frames, 400ms entre cada uno
+                const frames = await captureFrames(5, 500); // 5 frames, 500ms entre cada uno
                 
                 updateStatus('<span class="spinner"></span>Analizando liveness...', 'processing');
                 
@@ -341,18 +444,119 @@
                     await new Promise(resolve => setTimeout(resolve, interval));
                 }
             }
-
+            
             return frames;
         }
 
-        // Enviar frames al backend
+        // Tracking de landmarks en tiempo real
+        async function startLandmarkTracking() {
+            // Detener tracking anterior si existe
+            if (trackingInterval) {
+                clearInterval(trackingInterval);
+            }
+            
+            trackingInterval = setInterval(async () => {
+                try {
+                    // Capturar frame actual
+                    const tempCanvas = document.createElement('canvas');
+                    tempCanvas.width = video.videoWidth;
+                    tempCanvas.height = video.videoHeight;
+                    const tempCtx = tempCanvas.getContext('2d');
+                    tempCtx.drawImage(video, 0, 0);
+                    
+                    const blob = await new Promise(resolve => tempCanvas.toBlob(resolve, 'image/jpeg', 0.8));
+                    
+                    // Enviar al backend
+                    const formData = new FormData();
+                    formData.append('file', blob, 'frame.jpg');
+                    
+                    const response = await fetch(`${API_BASE}/face/detect`, {
+                        method: 'POST',
+                        body: formData
+                    });
+                    
+                    if (response.ok) {
+                        const data = await response.json();
+                        drawLandmarks(data.landmarks, data.ear);
+                    } else {
+                        // Limpiar canvas si no hay rostro
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    }
+                } catch (error) {
+                    // Silenciar errores de tracking
+                }
+            }, 200); // Actualizar cada 200ms
+        }
+        
+        // Dibujar landmarks en el canvas
+        function drawLandmarks(landmarks, ear) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            const scaleX = canvas.width;
+            const scaleY = canvas.height;
+            
+            // Dibujar TODOS los landmarks en blanco (468 puntos)
+            ctx.fillStyle = '#ffffff';  // Blanco
+            
+            if (Array.isArray(landmarks)) {
+                // Si landmarks es un array de todos los puntos
+                landmarks.forEach(point => {
+                    if (point && point.x !== undefined && point.y !== undefined) {
+                        ctx.beginPath();
+                        ctx.arc(point.x * scaleX, point.y * scaleY, 1.5, 0, 2 * Math.PI);
+                        ctx.fill();
+                    }
+                });
+            } else {
+                // Si landmarks es un objeto con categorías (backward compatibility)
+                Object.values(landmarks).forEach(category => {
+                    if (Array.isArray(category)) {
+                        category.forEach(point => {
+                            if (point && point.x !== undefined && point.y !== undefined) {
+                                ctx.beginPath();
+                                ctx.arc(point.x * scaleX, point.y * scaleY, 1.5, 0, 2 * Math.PI);
+                                ctx.fill();
+                            }
+                        });
+                    } else if (category && category.x !== undefined && category.y !== undefined) {
+                        ctx.beginPath();
+                        ctx.arc(category.x * scaleX, category.y * scaleY, 1.5, 0, 2 * Math.PI);
+                        ctx.fill();
+                    }
+                });
+            }
+            
+            // Mostrar EAR en pantalla con indicador de estado
+            let status = '';
+            let color = '';
+            if (ear < 0.25) {
+                status = '👁️ CERRADO';
+                color = '#ef4444';
+            } else if (ear > 0.28) {
+                status = '👀 ABIERTO';
+                color = '#4ade80';
+            } else {
+                status = '⚠️ MEDIO';
+                color = '#fbbf24';
+            }
+            
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(10, 10, 200, 70);
+            
+            ctx.fillStyle = color;
+            ctx.font = 'bold 20px Arial';
+            ctx.fillText(`EAR: ${ear.toFixed(3)}`, 20, 35);
+            ctx.fillText(status, 20, 65);
+        }
+
+        // API para validación de liveness
         async function validateLiveness(frames) {
             const formData = new FormData();
             frames.forEach((frame, i) => {
                 formData.append('frames', frame, `frame${i}.jpg`);
             });
 
-            const response = await fetch(API_URL, {
+            const response = await fetch(`${API_BASE}/face/validate-liveness`, {
                 method: 'POST',
                 body: formData
             });
@@ -364,7 +568,156 @@
             return await response.json();
         }
 
-        // Mostrar resultados
+        // Registrar nuevo usuario
+        async function registerUser(userId, frames) {
+            const formData = new FormData();
+            formData.append('user_id', userId);
+            frames.forEach((frame, i) => {
+                formData.append('frames', frame, `frame${i}.jpg`);
+            });
+
+            const response = await fetch(`${API_BASE}/auth/face/register`, {
+                method: 'POST',
+                body: formData
+            });
+
+            if (!response.ok) {
+                const error = await response.json();
+                // Si hay detalles de liveness, mostrarlos
+                if (error.detail && error.detail.signals) {
+                    const signals = error.detail.signals;
+                    const failed = Object.entries(signals)
+                        .filter(([key, value]) => !value)
+                        .map(([key]) => key)
+                        .join(', ');
+                    throw new Error(`Liveness: falló ${failed}. ${JSON.stringify(signals)}`);
+                }
+                throw new Error(error.detail || 'Error en el registro');
+            }
+
+            return await response.json();
+        }
+
+        // Login con rostro
+        async function loginUser(frames) {
+            const formData = new FormData();
+            frames.forEach((frame, i) => {
+                formData.append('frames', frame, `frame${i}.jpg`);
+            });
+
+            const response = await fetch(`${API_BASE}/auth/face/login`, {
+                method: 'POST',
+                body: formData
+            });
+
+            if (!response.ok) {
+                const error = await response.json();
+                // Si hay detalles de liveness, mostrarlos
+                if (error.detail && error.detail.signals) {
+                    const signals = error.detail.signals;
+                    const failed = Object.entries(signals)
+                        .filter(([key, value]) => !value)
+                        .map(([key]) => key)
+                        .join(', ');
+                    throw new Error(`Liveness: falló ${failed}. ${JSON.stringify(signals)}`);
+                }
+                throw new Error(error.detail || 'Error en el login');
+            }
+
+            return await response.json();
+        }
+
+        // Generar UUID v4
+        function generateUUID() {
+            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+                const r = Math.random() * 16 | 0;
+                const v = c === 'x' ? r : (r & 0x3 | 0x8);
+                return v.toString(16);
+            });
+        }
+
+        // Mostrar resultados de registro
+        function displayRegisterResults(result) {
+            const signals = result.liveness_signals || {};
+            
+            const html = `
+                <div class="result-item success">
+                    <span class="result-label">✅ REGISTRADO</span>
+                    <span class="result-value true">SUCCESS</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">🆔 User ID</span>
+                    <span class="result-value" style="font-size: 12px">${result.user_id}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">🔑 Biometric ID</span>
+                    <span class="result-value" style="font-size: 12px">${result.biometric_id}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">👁️ Parpadeo</span>
+                    <span class="result-value ${signals.blink}">${signals.blink ? '✅' : '❌'}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">🔄 Movimiento</span>
+                    <span class="result-value ${signals.head_movement}">${signals.head_movement ? '✅' : '❌'}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">📏 Profundidad</span>
+                    <span class="result-value">${signals.depth || 0}</span>
+                </div>
+            `;
+            
+            resultsContent.innerHTML = html;
+            results.classList.add('show');
+        }
+
+        // Mostrar resultados de login
+        function displayLoginResults(result) {
+            const signals = result.liveness_signals || {};
+            
+            const html = `
+                <div class="result-item ${result.authenticated ? 'success' : 'fail'}">
+                    <span class="result-label">🔐 AUTENTICADO</span>
+                    <span class="result-value ${result.authenticated}">${result.authenticated ? '✅ SI' : '❌ NO'}</span>
+                </div>
+                ${result.authenticated ? `
+                <div class="result-item">
+                    <span class="result-label">🆔 User ID</span>
+                    <span class="result-value" style="font-size: 12px">${result.user_id}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">📊 Score</span>
+                    <span class="result-value">${result.score}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">✨ Confianza</span>
+                    <span class="result-value">${result.confidence.toUpperCase()}</span>
+                </div>
+                ` : `
+                <div class="result-item">
+                    <span class="result-label">📊 Score</span>
+                    <span class="result-value">${result.score || 'N/A'}</span>
+                </div>
+                `}
+                <div class="result-item">
+                    <span class="result-label">👁️ Parpadeo</span>
+                    <span class="result-value ${signals.blink}">${signals.blink ? '✅' : '❌'}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">🔄 Movimiento</span>
+                    <span class="result-value ${signals.head_movement}">${signals.head_movement ? '✅' : '❌'}</span>
+                </div>
+                <div class="result-item">
+                    <span class="result-label">📏 Profundidad</span>
+                    <span class="result-value">${signals.depth || 0}</span>
+                </div>
+            `;
+            
+            resultsContent.innerHTML = html;
+            results.classList.add('show');
+        }
+
+        // Mostrar resultados de liveness (solo validación)
         function displayResults(result) {
             const signals = result.signals || {};
             

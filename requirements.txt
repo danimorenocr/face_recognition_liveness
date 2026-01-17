@@ -1,6 +1,22 @@
+# Core
 fastapi
-uvicorn
+uvicorn[standard]
+python-multipart
+
+# Computer Vision
 mediapipe
 opencv-python
 numpy
+
+# Face Recognition
+insightface
+onnxruntime
+
+# Database
+sqlalchemy
+psycopg2-binary
+
+# Configuration
 pydantic
+pydantic-settings
+python-dotenv
