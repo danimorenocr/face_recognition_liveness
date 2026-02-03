@@ -18,23 +18,39 @@ async def detect_face(file: UploadFile = File(...)):
     Detecta landmarks faciales en una sola imagen.
     Útil para visualización en tiempo real.
     """
-    contents = await file.read()
-    np_img = np.frombuffer(contents, np.uint8)
-    image = cv2.imdecode(np_img, cv2.IMREAD_COLOR)
+    import time
+    start_time = time.time()
     
-    landmarks = face_service.get_landmarks(image)
-    
-    if landmarks is None:
-        raise HTTPException(status_code=400, detail="No se detectó rostro")
-    
-    # Retornar TODOS los landmarks (468 puntos) para visualización completa
-    ear = calculate_ear(landmarks)
-    
-    return {
-        "landmarks": landmarks,  # Todos los 468 puntos
-        "ear": round(ear, 3),
-        "total_landmarks": len(landmarks)
-    }
+    try:
+        contents = await file.read()
+        np_img = np.frombuffer(contents, np.uint8)
+        image = cv2.imdecode(np_img, cv2.IMREAD_COLOR)
+        
+        if image is None:
+            raise HTTPException(status_code=400, detail="No se pudo decodificar la imagen")
+        
+        landmarks = face_service.get_landmarks(image)
+        
+        if landmarks is None:
+            raise HTTPException(status_code=400, detail="No se detectó rostro")
+        
+        # Retornar TODOS los landmarks (468 puntos) para visualización completa
+        ear = calculate_ear(landmarks)
+        
+        elapsed = time.time() - start_time
+        print(f"[Face Detection] Processed in {elapsed:.3f}s")
+        
+        return {
+            "landmarks": landmarks,  # Todos los 468 puntos
+            "ear": round(ear, 3),
+            "total_landmarks": len(landmarks)
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        elapsed = time.time() - start_time
+        print(f"[Face Detection] Error after {elapsed:.3f}s: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error al procesar imagen: {str(e)}")
 
 
 @router.post("/validate-liveness")
@@ -131,29 +147,4 @@ async def validate_liveness(frames: List[UploadFile] = File(...)):
             "temporal": temporal_ok,
             "avg_ear": round(sum(ear_values) / len(ear_values), 3) if ear_values else 0.0
         }
-    }
-
-
-@router.post("/detect")
-async def detect_face(file: UploadFile = File(...)):
-    """
-    Endpoint simple para detectar rostro en una sola imagen.
-    Para validación de liveness completa, usa /validate-liveness
-    """
-    contents = await file.read()
-
-    np_img = np.frombuffer(contents, np.uint8)
-    image = cv2.imdecode(np_img, cv2.IMREAD_COLOR)
-
-    landmarks = face_service.get_landmarks(image)
-
-    if landmarks is None:
-        return {
-            "is_face": False,
-            "landmarks": []
-        }
-
-    return {
-        "is_face": True,
-        "landmarks": landmarks
     }

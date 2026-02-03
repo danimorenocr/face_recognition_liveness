@@ -20,3 +20,6 @@ psycopg2-binary
 pydantic
 pydantic-settings
 python-dotenv
+
+# HTTP Client (for Consul)
+requests

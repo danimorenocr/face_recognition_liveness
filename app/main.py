@@ -11,6 +11,8 @@ from app.routes.face_routes import router as face_router
 from app.routes.auth_routes import router as auth_router
 from app.services.face_mesh_service import FaceMeshService
 from app.database.connection import init_db
+from app.services.consul_service import get_consul_service
+import asyncio
 
 app = FastAPI(
     title="Face Liveness & Biometric Auth API",
@@ -32,6 +34,14 @@ face_mesh_service = FaceMeshService()
 
 app.state.face_mesh = face_mesh_service
 
+# Task para heartbeat de Consul
+async def consul_heartbeat_task():
+    """Tarea en background para enviar heartbeats a Consul"""
+    consul = get_consul_service()
+    while True:
+        await asyncio.sleep(5)  # Heartbeat cada 5 segundos
+        consul.send_heartbeat()
+
 # Inicializar base de datos (crear tablas)
 @app.on_event("startup")
 async def startup_event():
@@ -43,6 +53,23 @@ async def startup_event():
     print("📊 Inicializando base de datos...")
     init_db()
     print("✅ Base de datos inicializada")
+    
+    # Registrar en Consul
+    print("🔗 Registrando servicio en Consul...")
+    consul = get_consul_service()
+    if consul.register():
+        # Iniciar heartbeat task
+        asyncio.create_task(consul_heartbeat_task())
+        print("💚 Heartbeat de Consul iniciado")
+    else:
+        print("⚠️ No se pudo registrar en Consul, continuando sin service discovery")
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Ejecutar al cerrar la aplicación"""
+    print("🛑 Cerrando aplicación...")
+    consul = get_consul_service()
+    consul.deregister()
 
 # Registrar routers
 app.include_router(face_validation_router, prefix="/api/v1", tags=["Legacy"])
@@ -58,6 +85,16 @@ async def root():
         "endpoints": {
             "liveness": "/face/validate-liveness",
             "register": "/auth/face/register",
-            "login": "/auth/face/login"
+            "login": "/auth/face/login",
+            "detect": "/face/detect"
         }
+    }
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint para Consul y monitoreo"""
+    return {
+        "status": "healthy",
+        "service": "liveness-service",
+        "version": "1.0.0"
     }
