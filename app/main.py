@@ -13,6 +13,7 @@ from app.services.face_mesh_service import FaceMeshService
 from app.database.connection import init_db
 from app.services.consul_service import get_consul_service
 import asyncio
+import os
 
 app = FastAPI(
     title="Face Liveness & Biometric Auth API",
@@ -55,21 +56,25 @@ async def startup_event():
     print("✅ Base de datos inicializada")
     
     # Registrar en Consul
-    print("🔗 Registrando servicio en Consul...")
-    consul = get_consul_service()
-    if consul.register():
-        # Iniciar heartbeat task
-        asyncio.create_task(consul_heartbeat_task())
-        print("💚 Heartbeat de Consul iniciado")
+    if os.getenv("DISCOVERY_MODE") == "consul":
+        print("🔗 Registrando servicio en Consul...")
+        consul = get_consul_service()
+        if consul.register():
+            # Iniciar heartbeat task
+            asyncio.create_task(consul_heartbeat_task())
+            print("💚 Heartbeat de Consul iniciado")
+        else:
+            print("⚠️ No se pudo registrar en Consul, continuando sin service discovery")
     else:
-        print("⚠️ No se pudo registrar en Consul, continuando sin service discovery")
+        print(f"ℹ️ Consul registration skipped (DISCOVERY_MODE={os.getenv('DISCOVERY_MODE')})")
 
 @app.on_event("shutdown")
 async def shutdown_event():
     """Ejecutar al cerrar la aplicación"""
     print("🛑 Cerrando aplicación...")
-    consul = get_consul_service()
-    consul.deregister()
+    if os.getenv("DISCOVERY_MODE") == "consul":
+        consul = get_consul_service()
+        consul.deregister()
 
 # Registrar routers
 app.include_router(face_validation_router, prefix="/api/v1", tags=["Legacy"])
