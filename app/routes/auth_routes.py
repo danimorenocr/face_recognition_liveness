@@ -140,7 +140,7 @@ async def register_face(
     
     # Verificar si ya existe registro para este usuario
     existing = db.query(FaceBiometric).filter(
-        FaceBiometric.user_id == uuid.UUID(user_id),
+        FaceBiometric.user_id == user_id,
         FaceBiometric.active == True
     ).first()
     
@@ -152,7 +152,7 @@ async def register_face(
     
     # Guardar en base de datos
     biometric = FaceBiometric(
-        user_id=uuid.UUID(user_id),
+        user_id=user_id,
         embedding=embedding
     )
     
@@ -265,7 +265,7 @@ async def delete_biometric(
     Desactiva el registro biométrico de un usuario.
     """
     biometric = db.query(FaceBiometric).filter(
-        FaceBiometric.user_id == uuid.UUID(user_id),
+        FaceBiometric.user_id == user_id,
         FaceBiometric.active == True
     ).first()
     
